@@ -1284,6 +1284,29 @@ final class DumpTests: XCTestCase {
         """
       )
     }
+
+    func testSwiftUILocalizedStringKeyFormatArgument() {
+      // Plain interpolations are stored as `(CVarArg, Formatter?)`.
+      var dump = ""
+      let name = "Blob"
+      customDump(LocalizedStringKey("Hello, \(name)!"), to: &dump)
+      expectNoDifference(dump, #""Hello, Blob!""#)
+
+      // Interpolations that use a style/format are stored as `Text`, which used
+      // to crash when diffed/dumped. They should now resolve without trapping.
+      if #available(macOS 12, iOS 15, tvOS 15, watchOS 8, *) {
+        let date = Date(timeIntervalSince1970: 0)
+        let styled = LocalizedStringKey("Date: \(date, style: .date)")
+        dump = ""
+        customDump(styled, to: &dump)
+        XCTAssertTrue(dump.hasPrefix(#""Date: "#), dump)
+        XCTAssertFalse(dump.contains("FormatArgument"), dump)
+
+        // `diff` round-trips through the same code path and must not crash.
+        XCTAssertNil(diff(styled, styled))
+        XCTAssertNotNil(diff(LocalizedStringKey("Static"), styled))
+      }
+    }
   #endif
 
   func testObservationRegistrarFiltered() {

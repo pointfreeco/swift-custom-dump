@@ -125,8 +125,23 @@
           let formatter: Formatter?
           // `LocalizedStringKey.FormatArgument` differs depending on OS/platform.
           if children[0].label == "storage" {
-            (value, formatter) =
-              Array(Mirror(reflecting: children[0].value).children)[0].value as! (Any, Formatter?)
+            // On newer platforms the storage is an enum whose case determines
+            // the shape of its payload: a `value(CVarArg, Formatter?)` case for
+            // plain interpolations, or a `text(Text, _)` case for interpolations
+            // that use a style/format, a date range, etc. The latter cannot be
+            // bridged to `(Any, Formatter?)`, so resolve the associated `Text`
+            // to its rendered string instead of force-casting the payload (which
+            // previously crashed).
+            let storage = Array(Mirror(reflecting: children[0].value).children)[0]
+            if storage.label == "value", let pair = storage.value as? (Any, Formatter?) {
+              (value, formatter) = pair
+            } else if let text = Mirror(reflecting: storage.value).children.first?.value {
+              value = Self.resolveText(text)
+              formatter = nil
+            } else {
+              value = String(describing: children[0].value)
+              formatter = nil
+            }
           } else {
             value = children[0].value
             formatter = children[1].value as? Formatter
@@ -142,6 +157,28 @@
         comment: comment.map(String.init) ?? ""
       )
       return String(format: format, locale: locale, arguments: arguments)
+    }
+
+    // Best-effort extraction of the rendered string from a SwiftUI `Text`
+    // value, used for `LocalizedStringKey` interpolations whose arguments are
+    // stored as `Text` (e.g. `"\(date, style: .date)"`). Falls back to a
+    // description so it never traps.
+    private static func resolveText(_ text: Any) -> String {
+      let mirror = Mirror(reflecting: text)
+      guard let storage = mirror.children.first(where: { $0.label == "storage" })?.value
+      else { return String(describing: text) }
+      let storageMirror = Mirror(reflecting: storage)
+      guard let first = storageMirror.children.first else { return String(describing: storage) }
+      if first.label == "verbatim" {
+        return first.value as? String ?? String(describing: first.value)
+      }
+      // Other cases (e.g. `anyTextStorage`) render the string in their
+      // description as `<SomeStorage: 0x…>: "the string"`.
+      let description = String(describing: first.value)
+      if let open = description.range(of: ": \"")?.upperBound, description.hasSuffix("\"") {
+        return String(description[open..<description.index(before: description.endIndex)])
+      }
+      return description
     }
   }
 #endif
